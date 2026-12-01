@@ -717,7 +717,9 @@ struct subst_t : basic_sink<subst_t<_V>>
   //! (`subst(cudaSuccess)`, not `subst(0)`).
   template <class _Failure, class _Fn>
   _CCCL_HOST_API decltype(auto) on_returned(const _Failure, const ::cuda::std::source_location, _Fn&) noexcept(
-    !::cuda::std::is_invocable_v<_V&> || ::cuda::std::is_nothrow_invocable_v<_V&>)
+    ::cuda::std::is_invocable_v<_V&>
+      ? ::cuda::std::is_nothrow_invocable_v<_V&>
+      : ::cuda::std::is_nothrow_copy_constructible_v<_V>)
   {
     if constexpr (::cuda::std::is_invocable_v<_V&>)
     {
@@ -725,7 +727,16 @@ struct subst_t : basic_sink<subst_t<_V>>
     }
     else
     {
-      return ::cuda::std::forward<_V>(__v_);
+      // Copy when the value can be copied: `dynamic` copies share this policy, so a moved-out value would
+      // be gone for the next use. A move-only value is still moved, so the static policy keeps working.
+      if constexpr (::cuda::std::is_copy_constructible_v<_V>)
+      {
+        return __v_; // decltype(auto): `_V` (a copy) for a value, `_V&` for an lvalue reference
+      }
+      else
+      {
+        return ::cuda::std::forward<_V>(__v_);
+      }
     }
   }
 
@@ -735,9 +746,10 @@ struct subst_t : basic_sink<subst_t<_V>>
   // needs that member's body.
   template <class _Fn>
   _CCCL_HOST_API decltype(auto)
-  on_thrown(const ::std::exception* __exception,
-            const ::cuda::std::source_location __loc,
-            _Fn& __fn) noexcept(!::cuda::std::is_invocable_v<_V&> || ::cuda::std::is_nothrow_invocable_v<_V&>)
+  on_thrown(const ::std::exception* __exception, const ::cuda::std::source_location __loc, _Fn& __fn) noexcept(
+    ::cuda::std::is_invocable_v<_V&>
+      ? ::cuda::std::is_nothrow_invocable_v<_V&>
+      : ::cuda::std::is_nothrow_copy_constructible_v<_V>)
   {
     return on_returned(__exception, __loc, __fn);
   }
